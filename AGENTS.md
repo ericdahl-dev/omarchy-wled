@@ -41,7 +41,8 @@ go vet ./...
 | `internal/daemon` | `Syncer.Run`: debounce, retry, file watch with poll fallback |
 | `internal/wallpaper` | Wallpaper decode, γ pipeline, column→LED strip |
 | `internal/wled` | `Device`: WLED HTTP (solid, spatial `seg.i`, LED count) |
-| `tui.go` | Bubble Tea TUI (`omarchy-wled tui`) |
+| `tui.go` | Bubble Tea TUI (`omarchy-wled tui`); WLED, saves and `systemctl` run as commands, never in `Update` |
+| `tui_form.go` | The form: keys to settings, focus order, slider steps |
 | `tui_config.go` | Brightness percent and systemd helpers |
 | `main_test.go`, `tui_config_test.go` | Go tests |
 | `PKGBUILD` | AUR package |
