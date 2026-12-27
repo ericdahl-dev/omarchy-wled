@@ -104,9 +104,22 @@ func parseArgs(args []string, cfg map[string]string, output io.Writer) (*cliOpts
 		fs.PrintDefaults()
 	}
 
-	err := fs.Parse(args)
-	if err != nil {
-		return nil, err
+	// flag stops at the first positional, so parse again after the IP to accept flags on either side.
+	opts.wledIP = cfg["ip"]
+	for sawIP := false; ; sawIP = true {
+		if err := fs.Parse(args); err != nil {
+			return nil, err
+		}
+		if fs.NArg() == 0 {
+			break
+		}
+		if sawIP {
+			err := fmt.Errorf("unexpected argument %q", fs.Arg(0))
+			fmt.Fprintf(output, "error: %v\n", err)
+			return nil, err
+		}
+		opts.wledIP = fs.Arg(0)
+		args = fs.Args()[1:]
 	}
 
 	opts.sourceName = *sourceName
@@ -118,10 +131,6 @@ func parseArgs(args []string, cfg map[string]string, output io.Writer) (*cliOpts
 	opts.gradientSample = *gradientSample
 	opts.gradientRow = *gradientRow
 
-	opts.wledIP = cfg["ip"]
-	if fs.NArg() > 0 {
-		opts.wledIP = fs.Arg(0)
-	}
 	return opts, nil
 }
 
