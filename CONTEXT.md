@@ -14,7 +14,9 @@ Sync color from an [Omarchy](https://omarchy.org) desktop environment to a [WLED
 
 **Wallpaper / Background** — the current desktop background image, symlinked at `~/.config/omarchy/current/background`. Average color is computed by iterating all pixels in linear light (γ=2.2 decode → average → re-encode).
 
-**WLED** — an open-source LED controller firmware. Accepts color via HTTP POST to `/json/state` with a JSON payload `{ on, bri, seg[0].col[0]: [r,g,b] }`. For a per-LED spatial strip, POST uses `seg[].i`: optional starting LED index, then one six-digit hex color per physical LED (see `internal/wled.PostSpatialGradientJSON`).
+**WLED** — an open-source LED controller firmware. Accepts color via HTTP POST to `/json/state` with a JSON payload `{ on, bri, seg[0].col[0]: [r,g,b] }`. For a per-LED spatial strip, POST uses `seg[].i`: optional starting LED index, then one six-digit hex color per physical LED (see `wled.Device.PostStrip`).
+
+**Push** — reading a color source, turning it into LED colors and sending them to one WLED device, unless the device already shows them. A push reports its colors even when sending failed. A failed push is retried. In Go, `internal/push`.
 
 **Saturation boost** — scaling the HSV saturation channel before sending. Accent defaults to 1.2×; fg/bg default to 1.0×. Overridable via `-saturation`.
 
@@ -32,9 +34,11 @@ internal/paths          — Omarchy + app paths under $HOME
 internal/color          — colors.toml hex parse; HSV saturation scaling
 internal/config         — flat config.toml load (regex)
 internal/wallpaper      — image decode, γ pipeline, column→LED strip
-internal/wled           — HTTP JSON to WLED (solid, spatial seg.i, LED count)
+internal/wled           — Device: HTTP JSON to WLED (solid, spatial seg.i, LED count)
 internal/source         — Source interface; theme vs wallpaper implementations
-internal/daemon         — prepare/deliver push pipeline, dedupe, fsnotify watch, PollFallback
+internal/push           — source + settings → colors on the device; remembers what it shows
+internal/daemon         — Syncer (push + log), fsnotify watch, retry, PollFallback
+internal/wledtest       — fake WLED device for tests
 tui.go                  — Bubble Tea TUI (`omarchy-wled tui`)
 tui_config.go           — TUI config, systemd helpers, live preview
 main_test.go            — Go test suite

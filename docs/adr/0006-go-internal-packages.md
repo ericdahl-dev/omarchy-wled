@@ -18,9 +18,10 @@ Split by responsibility under `internal/` (not importable by other modules):
 | `internal/color` | Parse hex keys from `colors.toml`; HSV saturation scaling of sRGB. |
 | `internal/config` | Regex-driven flat TOML key=value load (no nested tables). |
 | `internal/wallpaper` | Decode symlink target image; γ pipeline; column strip → LED samples. |
-| `internal/wled` | JSON POST to WLED (`PostSolidJSON`, `PostSpatialGradientJSON`, LED count). |
+| `internal/wled` | JSON POST to WLED (`Device`: solid, strip, LED count). |
 | `internal/source` | `Source` interface plus `ThemeEntry` / `WallpaperAverage` implementations. |
-| `internal/daemon` | Dedupe, push-if-changed, fsnotify watch loop, sentinel polling fallback. |
+| `internal/push` | Source + settings → colors on one device, dedupe (added 2026-12-27, see ADR-0007). |
+| `internal/daemon` | Push and log, retry, fsnotify watch loop, sentinel polling fallback. |
 
 Repository root keeps `main.go` (CLI wiring only), `tui.go`, `tui_config.go`, and tests.
 
@@ -28,6 +29,6 @@ The Python tree stays single-file per ADR-0001.
 
 ## Consequences
 
-- Call sites read as verbs + nouns (`daemon.PushCurrentColorIfChanged`, `wled.PostSolidJSON`).
+- Call sites read as verbs + nouns (`pusher.Push`, `device.PostSolid`).
 - Adding a transport or source touches one package instead of a monolith file.
 - One extra indirection when navigating code (jump to `internal/`).

@@ -8,12 +8,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/ericdahl-dev/omarchy-wled/internal/color"
 	"github.com/ericdahl-dev/omarchy-wled/internal/config"
-	"github.com/ericdahl-dev/omarchy-wled/internal/daemon"
-	"github.com/ericdahl-dev/omarchy-wled/internal/source"
+	"github.com/ericdahl-dev/omarchy-wled/internal/push"
 	"github.com/ericdahl-dev/omarchy-wled/internal/wallpaper"
-	"github.com/ericdahl-dev/omarchy-wled/internal/wled"
 )
 
 // tuiConfig matches ~/.config/omarchy-wled/config.toml fields used by the TUI.
@@ -197,32 +194,17 @@ gradient_row = %d
 	return os.WriteFile(path, []byte(content), 0o644)
 }
 
-// previewPushTUI sends live preview to WLED (solid or wallpaper gradient), using the same
-// prepare + dedupe + deliver path as the daemon.
-func previewPushTUI(cfg *tuiConfig, tracker *daemon.DedupeTracker) error {
-	src := source.FromFlag(normalizeSource(cfg.Source))
-	opts := daemon.PushOptions{
-		WallpaperGradientStrip: cfg.Gradient && normalizeSource(cfg.Source) == "bg",
-		GradientLEDCountOrZero: cfg.GradientLEDs,
-		GradientSample:         wallpaper.GradientSampleKindFromString(cfg.GradientSample),
-		GradientRowPercent:     cfg.GradientRow,
+// pushSettings converts the config for a push.
+func (c *tuiConfig) pushSettings() push.Settings {
+	return push.Settings{
+		Address:        c.IP,
+		Brightness:     c.Brightness,
+		Saturation:     c.Saturation,
+		Gradient:       c.Gradient && normalizeSource(c.Source) == "bg",
+		GradientLEDs:   c.GradientLEDs,
+		GradientSample: wallpaper.GradientSampleKindFromString(c.GradientSample),
+		GradientRow:    c.GradientRow,
 	}
-	prep, skip, err := daemon.PreparePushColors(src, cfg.IP, cfg.Saturation, opts, true, true)
-	if err != nil {
-		return err
-	}
-	return daemon.DeliverPreparedColors(cfg.IP, cfg.Brightness, cfg.Saturation, tracker, prep, skip, false)
-}
-
-// previewSolidToWLED reads the color source and pushes a solid color (tests).
-func previewSolidToWLED(ip, sourceName string, brightness255 int, saturation float64) error {
-	src := source.FromFlag(normalizeSource(sourceName))
-	rgb, err := src.Read()
-	if err != nil {
-		return err
-	}
-	rgb = color.ScaleSaturation(rgb, saturation)
-	return wled.PostSolidJSON(ip, rgb, brightness255)
 }
 
 // ---------------------------------------------------------------------------

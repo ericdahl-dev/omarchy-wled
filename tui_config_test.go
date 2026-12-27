@@ -1,15 +1,10 @@
 package main
 
 import (
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/ericdahl-dev/omarchy-wled/internal/paths"
-	"github.com/ericdahl-dev/omarchy-wled/internal/wled"
 )
 
 func TestTuiConfigRoundTrip(t *testing.T) {
@@ -93,34 +88,6 @@ func TestBrightnessPct(t *testing.T) {
 	}
 	if b := brightnessPctTo255(50); b < 127 || b > 128 {
 		t.Errorf("50%% -> %d", b)
-	}
-}
-
-func TestPreviewSolidToWLED(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer srv.Close()
-
-	root := t.TempDir()
-	t.Setenv("HOME", root)
-	paths.Init()
-	if err := os.MkdirAll(filepath.Dir(paths.ColorsToml), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(paths.ColorsToml, []byte(`accent = "#82FB9C"
-foreground = "#ddf7ff"
-background = "#0B0C16"
-`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	origWLED := wled.TestStatePostURL
-	wled.TestStatePostURL = srv.URL + "/json/state"
-	t.Cleanup(func() { wled.TestStatePostURL = origWLED })
-
-	if err := previewSolidToWLED("127.0.0.1", "accent", 255, 1.0); err != nil {
-		t.Fatal(err)
 	}
 }
 

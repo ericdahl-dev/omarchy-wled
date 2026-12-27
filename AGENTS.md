@@ -36,11 +36,12 @@ go vet ./...
 |---|---|
 | `main.go` | Go CLI entry (flags, orchestration) |
 | `internal/source` | `Source` interface; theme row vs wallpaper average |
-| `internal/daemon` | Push dedupe, `PreparePushColors`/`DeliverPreparedColors`, fsnotify, `PollFallback` |
+| `internal/push` | `Pusher.Push`: colors, dedupe and sending, shared by daemon, `-once` and TUI preview |
+| `internal/daemon` | `Syncer`, fsnotify watch, retry, `PollFallback` |
 | `internal/wallpaper` | Wallpaper decode, γ pipeline, column→LED strip |
-| `internal/wled` | WLED HTTP (solid, spatial `seg.i`, LED count) |
+| `internal/wled` | `Device`: WLED HTTP (solid, spatial `seg.i`, LED count) |
 | `tui.go` | Bubble Tea TUI (`omarchy-wled tui`) |
-| `tui_config.go` | TUI config load/save, systemd helpers, preview push |
+| `tui_config.go` | TUI config load/save, systemd helpers |
 | `main_test.go`, `tui_config_test.go` | Go tests |
 | `PKGBUILD` | AUR package |
 | `omarchy-wled@.service` | systemd user service template |

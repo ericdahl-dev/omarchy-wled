@@ -1,4 +1,4 @@
-// Package wled posts JSON state to a WLED device (solid color, per-LED spatial strip, LED count).
+// Package wled talks to a WLED device over its JSON API (solid color, per-LED strip, LED count).
 package wled
 
 import (
@@ -6,169 +6,106 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
-	"strings"
 	"time"
 )
 
-// TestStatePostURL, when set, is used instead of constructing http://<ip>/json/state (integration tests).
-var TestStatePostURL string
+const (
+	requestTimeout = 5 * time.Second
+	// maxLEDsPerPost is a WLED firmware limit; longer strips are sent in parts.
+	maxLEDsPerPost = 256
+)
 
-const maxGradientLEDChunk = 256
+// Device is one WLED device.
+type Device struct {
+	Address  string // host or IP, with an optional port
+	ledCount int    // 0 until WLED has been asked
+}
 
-// PostSolidJSON sends a single solid RGB with brightness; clears gradient freeze (fx=Solid, frz=false).
-func PostSolidJSON(ip string, rgb [3]uint8, brightness int) error {
-	url := TestStatePostURL
-	if url == "" {
-		url = "http://" + ip + "/json/state"
-	}
-	payload, err := json.Marshal(map[string]any{
-		"on":  true,
-		"bri": max(0, min(255, brightness)),
-		"seg": []map[string]any{
-			{
-				"fx":  0,
-				"frz": false,
-				"col": [][]int{{int(rgb[0]), int(rgb[1]), int(rgb[2])}},
-			},
-		},
+// PostSolid sends one color for all LEDs; clears gradient freeze (fx=Solid, frz=false).
+func (d *Device) PostSolid(rgb [3]uint8, brightness int) error {
+	return d.postState(brightness, map[string]any{
+		"fx":  0,
+		"frz": false,
+		"col": [][]int{{int(rgb[0]), int(rgb[1]), int(rgb[2])}},
 	})
-	if err != nil {
-		return err
+}
+
+// PostStrip sends one color per LED via seg[].i. An error can leave the strip partly updated.
+func (d *Device) PostStrip(strip [][3]uint8, brightness int) error {
+	if len(strip) == 0 {
+		return fmt.Errorf("no strip colors")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(payload))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusMultiStatus {
-		return fmt.Errorf("WLED returned HTTP %d", resp.StatusCode)
+	for offset := 0; offset < len(strip); offset += maxLEDsPerPost {
+		// seg.i: optional LED start offset, then one RRGGBB hex string per LED.
+		var leds []any
+		if offset > 0 {
+			leds = append(leds, offset)
+		}
+		for _, c := range strip[offset:min(offset+maxLEDsPerPost, len(strip))] {
+			leds = append(leds, fmt.Sprintf("%02X%02X%02X", c[0], c[1], c[2]))
+		}
+		if err := d.postState(brightness, map[string]any{"i": leds}); err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
-// wledJSONURL builds http://<ip>/json/<name> or derives the base from TestStatePostURL in tests.
-func wledJSONURL(ip string, name string) string {
-	if TestStatePostURL != "" {
-		base := strings.TrimSuffix(TestStatePostURL, "/json/state")
-		return base + "/json/" + name
-	}
-	return "http://" + ip + "/json/" + name
-}
-
-var (
-	cachedGradientLEDCount    int
-	cachedGradientLEDCountFor string
-)
-
-// FetchLEDCountFromInfo calls GET /json/info and returns leds.count.
-func FetchLEDCountFromInfo(ip string) (int, error) {
-	url := wledJSONURL(ip, "info")
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return 0, err
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return 0, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return 0, fmt.Errorf("WLED /json/info returned HTTP %d", resp.StatusCode)
+// LEDCount asks WLED for its strip length the first time, then returns the same answer.
+func (d *Device) LEDCount() (int, error) {
+	if d.ledCount > 0 {
+		return d.ledCount, nil
 	}
 	var info struct {
 		Leds struct {
 			Count int `json:"count"`
 		} `json:"leds"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&info); err != nil {
+	if err := d.request(http.MethodGet, "info", nil, &info); err != nil {
 		return 0, err
 	}
 	if info.Leds.Count <= 0 {
 		return 0, fmt.Errorf("WLED reported invalid LED count")
 	}
-	return info.Leds.Count, nil
+	d.ledCount = info.Leds.Count
+	return d.ledCount, nil
 }
 
-// ResolveGradientLEDCount returns configured count if >0, else caches GET /json/info for ip.
-func ResolveGradientLEDCount(ip string, configured int) (int, error) {
-	if configured > 0 {
-		return configured, nil
-	}
-	if cachedGradientLEDCount > 0 && cachedGradientLEDCountFor == ip {
-		return cachedGradientLEDCount, nil
-	}
-	n, err := FetchLEDCountFromInfo(ip)
+func (d *Device) postState(brightness int, segment map[string]any) error {
+	payload, err := json.Marshal(map[string]any{
+		"on":  true,
+		"bri": max(0, min(255, brightness)),
+		"seg": []map[string]any{segment},
+	})
 	if err != nil {
-		return 0, err
+		return err
 	}
-	cachedGradientLEDCount = n
-	cachedGradientLEDCountFor = ip
-	return n, nil
+	return d.request(http.MethodPost, "state", bytes.NewReader(payload), nil)
 }
 
-func rgbToHex(r, g, b uint8) string {
-	return fmt.Sprintf("%02X%02X%02X", r, g, b)
-}
-
-// PostSpatialGradientJSON paints one hex per physical LED via seg[].i (chunked for firmware limits).
-func PostSpatialGradientJSON(ip string, stripRGB [][3]uint8, brightness int) error {
-	if len(stripRGB) == 0 {
-		return fmt.Errorf("no strip colors")
+// request calls /json/<name> and decodes the reply into out unless it is nil.
+func (d *Device) request(method, name string, body io.Reader, out any) error {
+	ctx, cancel := context.WithTimeout(context.Background(), requestTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, method, "http://"+d.Address+"/json/"+name, body)
+	if err != nil {
+		return err
 	}
-	hexes := make([]string, len(stripRGB))
-	for i, rgb := range stripRGB {
-		hexes[i] = rgbToHex(rgb[0], rgb[1], rgb[2])
-	}
-	url := wledJSONURL(ip, "state")
-	bri := max(0, min(255, brightness))
-
-	for offset := 0; offset < len(hexes); offset += maxGradientLEDChunk {
-		end := min(offset+maxGradientLEDChunk, len(hexes))
-		chunk := hexes[offset:end]
-		// WLED seg.i: optional LED start offset, then one RRGGBB hex string per LED.
-		var segIndices []any
-		if offset > 0 {
-			segIndices = append(segIndices, offset)
-		}
-		for _, h := range chunk {
-			segIndices = append(segIndices, h)
-		}
-		payload, err := json.Marshal(map[string]any{
-			"on":  true,
-			"bri": bri,
-			"seg": []map[string]any{
-				{"i": segIndices},
-			},
-		})
-		if err != nil {
-			return err
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(payload))
-		if err != nil {
-			cancel()
-			return err
-		}
+	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
-		resp, err := http.DefaultClient.Do(req)
-		cancel()
-		if err != nil {
-			return err
-		}
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusMultiStatus {
-			return fmt.Errorf("WLED returned HTTP %d", resp.StatusCode)
-		}
 	}
-	return nil
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusMultiStatus {
+		return fmt.Errorf("WLED /json/%s returned HTTP %d", name, resp.StatusCode)
+	}
+	if out == nil {
+		return nil
+	}
+	return json.NewDecoder(resp.Body).Decode(out)
 }

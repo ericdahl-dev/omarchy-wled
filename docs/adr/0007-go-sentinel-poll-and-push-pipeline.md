@@ -1,7 +1,7 @@
 # ADR-0007: Go `Source.Sentinel`, poll fallback type, and split push pipeline
 
 **Date:** 2026-05-04  
-**Status:** Accepted  
+**Status:** Accepted; item 3 replaced on 2026-12-27, see the amendment  
 **Supersedes context:** ADR-0003 for Python; Go differs intentionally.
 
 ## Decision
@@ -19,3 +19,14 @@
 ## Consequences
 
 - ADR-0003 remains historical documentation for the Python design; new work should reference this ADR for Go.
+
+## Amendment (2026-12-27): one push module instead of prepare/deliver
+
+Item 3 is replaced. `internal/push` has one call, `Pusher.Push(source, settings)`, used by the daemon, `-once` and the TUI preview.
+
+The split kept one path only in part. The TUI computed its swatch colors a second time, two flags told the pipeline which caller it had, and the `skip` result hid an unreadable wallpaper from the retry.
+
+- The module remembers address, brightness and colors, so a change to any of them is sent.
+- `Push` returns the colors even when sending failed, so the TUI can show them next to the error.
+- Every failure is an error. The daemon logs and retries it; `-once` exits 1.
+- There is no transport interface yet. All device calls go through `wled.Device`, so one can be added there when a second kind of device exists (#65).

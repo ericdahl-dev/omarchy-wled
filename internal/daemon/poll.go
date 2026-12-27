@@ -1,10 +1,6 @@
 package daemon
 
-import (
-	"time"
-
-	"github.com/ericdahl-dev/omarchy-wled/internal/source"
-)
+import "time"
 
 // PollFallback is the fsnotify alternative: it polls source.Sentinel() on a fixed interval.
 type PollFallback struct {
@@ -13,16 +9,15 @@ type PollFallback struct {
 }
 
 // Run blocks forever, calling PollTick every TickInterval, or after RetryInterval when it failed.
-func (p *PollFallback) Run(wledIP string, brightness int, saturation float64, src source.Source, opts PushOptions) {
+func (p *PollFallback) Run(s *Syncer) {
 	iv := p.TickInterval
 	if iv <= 0 {
 		iv = time.Second
 	}
-	tracker := &DedupeTracker{}
 	var previousSentinel string
 	for {
 		wait := iv
-		if err := PollTick(wledIP, brightness, saturation, src, tracker, &previousSentinel, opts); err != nil {
+		if err := PollTick(s, &previousSentinel); err != nil {
 			wait = max(iv, RetryInterval)
 		}
 		time.Sleep(wait)
@@ -30,6 +25,6 @@ func (p *PollFallback) Run(wledIP string, brightness int, saturation float64, sr
 }
 
 // RunSentinelPollLoop is the default poll fallback (1s interval).
-func RunSentinelPollLoop(wledIP string, brightness int, saturation float64, src source.Source, opts PushOptions) {
-	(&PollFallback{}).Run(wledIP, brightness, saturation, src, opts)
+func RunSentinelPollLoop(s *Syncer) {
+	(&PollFallback{}).Run(s)
 }
