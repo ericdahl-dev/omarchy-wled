@@ -11,6 +11,9 @@ import (
 	"github.com/fsnotify/fsnotify"
 )
 
+// RetryInterval is how long to wait before trying a failed push again (tests shorten it).
+var RetryInterval = 30 * time.Second
+
 // PushOptions carries behavior beyond “what color”: spatial gradient strip length, etc.
 type PushOptions struct {
 	WallpaperGradientStrip bool
@@ -45,6 +48,13 @@ func gradientSlicesEqual(a, b [][3]uint8) bool {
 type DedupeTracker struct {
 	lastSolid    *[3]uint8
 	lastGradient *gradientStripSnapshot
+	lastError    string // last failure logged, so retries do not repeat it
+}
+
+// Forget makes the next push go out. After a failed POST the device may show anything.
+func (t *DedupeTracker) Forget() {
+	t.lastSolid = nil
+	t.lastGradient = nil
 }
 
 func (t *DedupeTracker) ShouldSendSolid(rgb [3]uint8) bool {
@@ -79,9 +89,17 @@ func (t *DedupeTracker) MarkGradientSent(colors [][3]uint8) {
 }
 
 // RunFsnotifyLoop watches src.WatchDir() and pushes after debounce when IsTrigger matches.
+// A failed push is tried again every RetryInterval until it works.
 func RunFsnotifyLoop(wledIP string, brightness int, saturation float64, src source.Source, opts PushOptions) error {
 	tracker := &DedupeTracker{}
-	PushCurrentColorIfChanged(src, tracker, wledIP, brightness, saturation, opts)
+	var retry <-chan time.Time // nil, so never ready, unless the last push failed
+	push := func() {
+		retry = nil
+		if err := PushCurrentColorIfChanged(src, tracker, wledIP, brightness, saturation, opts); err != nil {
+			retry = time.After(RetryInterval)
+		}
+	}
+	push()
 
 	watcher, err := fsnotify.NewWatcher()
 	if err != nil {
@@ -104,8 +122,10 @@ func RunFsnotifyLoop(wledIP string, brightness int, saturation float64, src sour
 			}
 			if src.IsTrigger(event.Name) {
 				time.Sleep(200 * time.Millisecond)
-				PushCurrentColorIfChanged(src, tracker, wledIP, brightness, saturation, opts)
+				push()
 			}
+		case <-retry:
+			push()
 		case watchErr, ok := <-watcher.Errors:
 			if !ok {
 				return nil
@@ -115,17 +135,21 @@ func RunFsnotifyLoop(wledIP string, brightness int, saturation float64, src sour
 	}
 }
 
-// PollTick runs when Sentinel() changes; used by the polling loop and tests.
-func PollTick(wledIP string, brightness int, saturation float64, src source.Source, tracker *DedupeTracker, previousSentinel *string, opts PushOptions) {
+// PollTick pushes when Sentinel() changes; used by the polling loop and tests.
+// On failure it leaves previousSentinel alone, so the next tick tries again.
+func PollTick(wledIP string, brightness int, saturation float64, src source.Source, tracker *DedupeTracker, previousSentinel *string, opts PushOptions) error {
 	currentSentinel, err := src.Sentinel()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		return
+		return err
 	}
 	if currentSentinel == *previousSentinel {
-		return
+		return nil
+	}
+	time.Sleep(200 * time.Millisecond)
+	if err := PushCurrentColorIfChanged(src, tracker, wledIP, brightness, saturation, opts); err != nil {
+		return err
 	}
 	*previousSentinel = currentSentinel
-	time.Sleep(200 * time.Millisecond)
-	PushCurrentColorIfChanged(src, tracker, wledIP, brightness, saturation, opts)
+	return nil
 }

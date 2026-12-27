@@ -75,10 +75,11 @@ func DeliverPreparedColors(wledIP string, brightness int, saturation float64, tr
 		if !tracker.ShouldSendGradient(prep.Gradient) {
 			return nil
 		}
-		tracker.MarkGradientSent(prep.Gradient)
 		if err := wled.PostSpatialGradientJSON(wledIP, prep.Gradient, brightness); err != nil {
+			tracker.Forget()
 			return err
 		}
+		tracker.MarkGradientSent(prep.Gradient)
 		if logProgress {
 			startRGB, endRGB := prep.Gradient[0], prep.Gradient[len(prep.Gradient)-1]
 			fmt.Printf("Updated WLED → gradient strip rgb%v…%v bri=%d sat=%.2f leds=%d\n",
@@ -89,10 +90,11 @@ func DeliverPreparedColors(wledIP string, brightness int, saturation float64, tr
 	if !tracker.ShouldSendSolid(prep.Solid) {
 		return nil
 	}
-	tracker.MarkSolidSent(prep.Solid)
 	if err := wled.PostSolidJSON(wledIP, prep.Solid, brightness); err != nil {
+		tracker.Forget()
 		return err
 	}
+	tracker.MarkSolidSent(prep.Solid)
 	if logProgress {
 		fmt.Printf("Updated WLED → rgb%v bri=%d sat=%.2f\n", prep.Solid, brightness, saturation)
 	}
@@ -100,13 +102,19 @@ func DeliverPreparedColors(wledIP string, brightness int, saturation float64, tr
 }
 
 // PushCurrentColorIfChanged reads Omarchy, scales saturation, posts to WLED if different from last push.
-func PushCurrentColorIfChanged(src source.Source, tracker *DedupeTracker, wledIP string, brightness int, saturation float64, opts PushOptions) {
+// It logs a failure, unless it repeats the previous one, and returns it so the caller can retry.
+func PushCurrentColorIfChanged(src source.Source, tracker *DedupeTracker, wledIP string, brightness int, saturation float64, opts PushOptions) error {
 	prep, skip, err := PreparePushColors(src, wledIP, saturation, opts, false, false)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		return
+	if err == nil {
+		err = DeliverPreparedColors(wledIP, brightness, saturation, tracker, prep, skip, true)
 	}
-	if err := DeliverPreparedColors(wledIP, brightness, saturation, tracker, prep, skip, true); err != nil {
+	if err == nil {
+		tracker.lastError = ""
+		return nil
+	}
+	if err.Error() != tracker.lastError {
+		tracker.lastError = err.Error()
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 	}
+	return err
 }
