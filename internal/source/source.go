@@ -3,6 +3,7 @@ package source
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -46,15 +47,19 @@ func (s *ThemeEntry) WatchPaths() []string {
 	return []string{paths.ThemeNameFile, filepath.Dir(paths.ColorsToml), paths.ColorsToml}
 }
 
-// Sentinel fingerprints theme.name and colors.toml mtimes so polling catches either changing.
+// Sentinel fingerprints theme.name and colors.toml mtimes so polling catches either changing, or going missing.
 func (s *ThemeEntry) Sentinel() (string, error) {
-	themeNameInfo, err := os.Stat(paths.ThemeNameFile)
-	if err != nil {
-		return "", err
-	}
-	fingerprint := strconv.FormatInt(themeNameInfo.ModTime().UnixNano(), 10)
-	if colorsInfo, err := os.Stat(paths.ColorsToml); err == nil {
-		fingerprint += ":" + strconv.FormatInt(colorsInfo.ModTime().UnixNano(), 10)
+	var fingerprint string
+	for _, path := range []string{paths.ThemeNameFile, paths.ColorsToml} {
+		info, err := os.Stat(path)
+		switch {
+		case err == nil:
+			fingerprint += strconv.FormatInt(info.ModTime().UnixNano(), 10) + ":"
+		case errors.Is(err, fs.ErrNotExist):
+			fingerprint += "missing:"
+		default:
+			return "", err
+		}
 	}
 	return fingerprint, nil
 }

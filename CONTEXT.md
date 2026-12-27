@@ -22,7 +22,7 @@ Sync color from an [Omarchy](https://omarchy.org) desktop environment to a [WLED
 
 **Sentinel** — a string fingerprint that changes when the color source’s backing files change (e.g. `theme.name` / `colors.toml` mtimes, wallpaper symlink target). Exposed as `source.Source.Sentinel()` for the poll fallback and implemented per source type.
 
-**Poll fallback** — when `fsnotify` cannot initialize a watcher (unusual on Linux), the daemon runs a 1-second loop: if `Sentinel()` differs from the previous value, it debounces and pushes (same path as a filesystem trigger).
+**Poll fallback** — when files cannot be watched (unusual on Linux), the daemon compares `Sentinel()` with the previous value once per second. Watching and polling only notice changes; one loop debounces, pushes and retries for both. The daemon does not go back to watching until it restarts.
 
 **Seam** — the `source.Source` interface: `Read()`, `ReadStrip()`, `WatchPaths()`, `Sentinel()`. Adding a new source means implementing this interface only.
 
@@ -37,7 +37,7 @@ internal/wallpaper      — image decode, γ pipeline, column→LED strip
 internal/wled           — Device: HTTP JSON to WLED (solid, spatial seg.i, LED count)
 internal/source         — Source interface; theme vs wallpaper implementations
 internal/push           — source + settings → colors on the device; remembers what it shows
-internal/daemon         — Syncer (push + log), fsnotify watch, retry, PollFallback
+internal/daemon         — Syncer: Push (+ log) and Run, the one loop that debounces and retries; file watch or poll fallback behind it
 internal/wledtest       — fake WLED device for tests
 tui.go                  — Bubble Tea TUI (`omarchy-wled tui`)
 tui_config.go           — brightness percent helpers, systemd helpers

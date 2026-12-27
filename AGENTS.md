@@ -38,7 +38,7 @@ go vet ./...
 | `internal/source` | `Source` interface; theme entry vs wallpaper; colors, strip and paths to watch |
 | `internal/config` | `Settings`: keys, defaults, rules, load and save; CLI flags and the TUI form go on top |
 | `internal/push` | `Pusher.Push`: colors, dedupe and sending, shared by daemon, `-once` and TUI preview |
-| `internal/daemon` | `Syncer`, fsnotify watch, retry, `PollFallback` |
+| `internal/daemon` | `Syncer.Run`: debounce, retry, file watch with poll fallback |
 | `internal/wallpaper` | Wallpaper decode, γ pipeline, column→LED strip |
 | `internal/wled` | `Device`: WLED HTTP (solid, spatial `seg.i`, LED count) |
 | `tui.go` | Bubble Tea TUI (`omarchy-wled tui`) |

@@ -163,8 +163,5 @@ func main() {
 		return
 	}
 
-	if err := daemon.RunFsnotifyLoop(context.Background(), syncer); err != nil {
-		fmt.Fprintf(os.Stderr, "Watch failed: %v — falling back to polling\n", err)
-		daemon.RunSentinelPollLoop(syncer)
-	}
+	syncer.Run(context.Background())
 }
