@@ -12,7 +12,7 @@ type PollFallback struct {
 	TickInterval time.Duration
 }
 
-// Run blocks forever, calling PollTick when the sentinel string changes.
+// Run blocks forever, calling PollTick every TickInterval, or after RetryInterval when it failed.
 func (p *PollFallback) Run(wledIP string, brightness int, saturation float64, src source.Source, opts PushOptions) {
 	iv := p.TickInterval
 	if iv <= 0 {
@@ -21,8 +21,11 @@ func (p *PollFallback) Run(wledIP string, brightness int, saturation float64, sr
 	tracker := &DedupeTracker{}
 	var previousSentinel string
 	for {
-		PollTick(wledIP, brightness, saturation, src, tracker, &previousSentinel, opts)
-		time.Sleep(iv)
+		wait := iv
+		if err := PollTick(wledIP, brightness, saturation, src, tracker, &previousSentinel, opts); err != nil {
+			wait = max(iv, RetryInterval)
+		}
+		time.Sleep(wait)
 	}
 }
 
