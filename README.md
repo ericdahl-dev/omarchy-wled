@@ -78,13 +78,21 @@ saturation = 1.2   # leave out to use the default for the source
 
 ## Auto-start (systemd)
 
+Only if you installed to `~/.local/bin` (the AUR package brings its own service file):
+
 ```bash
+mkdir -p ~/.config/systemd/user
 cp omarchy-wled@.service ~/.config/systemd/user/
 systemctl --user daemon-reload
+```
+
+Then start it with the IP of your WLED device:
+
+```bash
 systemctl --user enable --now omarchy-wled@192.168.1.50
 ```
 
-To pass extra flags (e.g. `-source bg -brightness 200`), edit the service file's `ExecStart` line.
+The IP in the service name wins over `ip` in `config.toml`. All other settings come from `config.toml`.
 
 ## TUI configurator
 

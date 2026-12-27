@@ -22,7 +22,8 @@ package() {
     cd "$pkgname-$pkgver"
     install -Dm755 omarchy-wled "$pkgdir/usr/bin/omarchy-wled"
 
-    # systemd user service
+    # systemd user service; the repo file is for installs in ~/.local/bin
+    sed -i 's|%h/.local/bin/|/usr/bin/|' omarchy-wled@.service
     install -Dm644 omarchy-wled@.service \
         "$pkgdir/usr/lib/systemd/user/omarchy-wled@.service"
 }
