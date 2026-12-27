@@ -1,10 +1,10 @@
 [Unit]
-Description=Sync Omarchy theme color to WLED (%I)
+Description=Sync Omarchy theme color to WLED (%i)
 After=network.target graphical-session.target
 PartOf=graphical-session.target
 
 [Service]
-ExecStart=%h/.local/bin/omarchy-wled
+ExecStart=%h/.local/bin/omarchy-wled %i
 Restart=on-failure
 RestartSec=5
 
