@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -98,14 +99,17 @@ func (o *cliOpts) validate() error {
 // pushSettings converts the user's settings for a push.
 func pushSettings(s config.Settings) push.Settings {
 	return push.Settings{
-		Address:        s.IP,
-		Brightness:     s.Brightness,
-		Saturation:     s.EffectiveSaturation(),
-		Gradient:       s.UseGradient(),
-		GradientLEDs:   s.GradientLEDs,
-		GradientSample: wallpaper.GradientSampleKindFromString(s.GradientSample),
-		GradientRow:    s.GradientRow,
+		Address:      s.IP,
+		Brightness:   s.Brightness,
+		Saturation:   s.EffectiveSaturation(),
+		Gradient:     s.UseGradient(),
+		GradientLEDs: s.GradientLEDs,
 	}
+}
+
+// colorSource builds the source the user picked.
+func colorSource(s config.Settings) source.Source {
+	return source.FromFlag(s.Source, wallpaper.GradientSampleKindFromString(s.GradientSample), s.GradientRow)
 }
 
 func main() {
@@ -150,7 +154,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	syncer := daemon.NewSyncer(source.FromFlag(opts.settings.Source), pushSettings(opts.settings))
+	syncer := daemon.NewSyncer(colorSource(opts.settings), pushSettings(opts.settings))
 
 	if opts.once {
 		if err := syncer.Push(); err != nil {
@@ -159,7 +163,7 @@ func main() {
 		return
 	}
 
-	if err := daemon.RunFsnotifyLoop(syncer); err != nil {
+	if err := daemon.RunFsnotifyLoop(context.Background(), syncer); err != nil {
 		fmt.Fprintf(os.Stderr, "Watch failed: %v — falling back to polling\n", err)
 		daemon.RunSentinelPollLoop(syncer)
 	}

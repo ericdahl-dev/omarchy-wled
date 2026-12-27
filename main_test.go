@@ -319,11 +319,11 @@ func TestReadBgColorStripLinearAvgBrighterThanNaive(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// source.FromFlag, Source.IsTrigger
+// colorSource
 // ---------------------------------------------------------------------------
 
 func TestMakeSourceAccent(t *testing.T) {
-	src := source.FromFlag("accent")
+	src := colorSource(config.Settings{Source: "accent"})
 	ts, ok := src.(*source.ThemeEntry)
 	if !ok {
 		t.Fatalf("expected *source.ThemeEntry, got %T", src)
@@ -334,7 +334,7 @@ func TestMakeSourceAccent(t *testing.T) {
 }
 
 func TestMakeSourceFg(t *testing.T) {
-	src := source.FromFlag("fg")
+	src := colorSource(config.Settings{Source: "fg"})
 	ts, ok := src.(*source.ThemeEntry)
 	if !ok {
 		t.Fatalf("expected *source.ThemeEntry, got %T", src)
@@ -345,7 +345,7 @@ func TestMakeSourceFg(t *testing.T) {
 }
 
 func TestMakeSourceForegroundAlias(t *testing.T) {
-	src := source.FromFlag("foreground")
+	src := colorSource(config.Settings{Source: "foreground"})
 	ts, ok := src.(*source.ThemeEntry)
 	if !ok {
 		t.Fatalf("expected *source.ThemeEntry, got %T", src)
@@ -356,33 +356,13 @@ func TestMakeSourceForegroundAlias(t *testing.T) {
 }
 
 func TestMakeSourceBg(t *testing.T) {
-	src := source.FromFlag("bg")
-	if _, ok := src.(*source.WallpaperAverage); !ok {
-		t.Fatalf("expected *source.WallpaperAverage, got %T", src)
+	src := colorSource(config.Settings{Source: "bg"})
+	if _, ok := src.(*source.Wallpaper); !ok {
+		t.Fatalf("expected *source.Wallpaper, got %T", src)
 	}
-}
-
-func TestThemeSourceIsTriggerOnThemeNameFile(t *testing.T) {
-	src := &source.ThemeEntry{TomlKey: "accent"}
-	if !src.IsTrigger(paths.ThemeNameFile) {
-		t.Errorf("expected IsTrigger(%s) to be true", paths.ThemeNameFile)
-	}
-}
-
-func TestThemeSourceIsTriggerOnColorsToml(t *testing.T) {
-	src := &source.ThemeEntry{TomlKey: "accent"}
-	if !src.IsTrigger(paths.ColorsToml) {
-		t.Errorf("expected IsTrigger(%s) to be true", paths.ColorsToml)
-	}
-}
-
-func TestBgSourceIsTriggerOnBackgroundLink(t *testing.T) {
-	src := &source.WallpaperAverage{}
-	if !src.IsTrigger(paths.BackgroundLink) {
-		t.Errorf("expected IsTrigger(%s) to be true", paths.BackgroundLink)
-	}
-	if src.IsTrigger("/some/other/path") {
-		t.Error("expected IsTrigger on unrelated path to be false")
+	row := colorSource(config.Settings{Source: "bg", GradientSample: "row", GradientRow: 70})
+	if want := (source.Wallpaper{Sample: wallpaper.GradientSampleRow, Row: 70}); *row.(*source.Wallpaper) != want {
+		t.Errorf("got %+v, want %+v", row, want)
 	}
 }
 

@@ -14,7 +14,6 @@ import (
 	"github.com/ericdahl-dev/omarchy-wled/internal/config"
 	"github.com/ericdahl-dev/omarchy-wled/internal/paths"
 	"github.com/ericdahl-dev/omarchy-wled/internal/push"
-	"github.com/ericdahl-dev/omarchy-wled/internal/source"
 	"golang.org/x/term"
 )
 
@@ -470,7 +469,7 @@ func (m *tuiModel) runPreview() (tea.Model, tea.Cmd) {
 		m.previewErr = err.Error()
 		return m, nil
 	}
-	res, err := m.pusher.Push(source.FromFlag(cfg.Source), pushSettings(cfg))
+	res, err := m.pusher.Push(colorSource(cfg), pushSettings(cfg))
 	m.previewErr = ""
 	if err != nil {
 		m.previewErr = err.Error()
