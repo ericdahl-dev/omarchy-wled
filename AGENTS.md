@@ -25,7 +25,7 @@ go vet ./...
 ## Architecture notes
 
 - Go CLI/daemon uses `internal/*` packages (`source`, `daemon`, `wled`, `wallpaper`, …); `main.go` is thin wiring
-- `source.Source` interface: `Read()`, `WatchDir()`, `IsTrigger()`, `Sentinel()`
+- `source.Source` interface: `Read()`, `ReadStrip()`, `WatchPaths()`, `Sentinel()`
 - Poll fallback compares `Sentinel()` strings when fsnotify is unavailable (`internal/daemon`)
 - Accent source defaults to 1.2× saturation; fg/bg default to 1.0×
 - See `docs/adr/` for recorded decisions
@@ -35,7 +35,7 @@ go vet ./...
 | File | Purpose |
 |---|---|
 | `main.go` | Go CLI entry (flags, orchestration) |
-| `internal/source` | `Source` interface; theme row vs wallpaper average |
+| `internal/source` | `Source` interface; theme entry vs wallpaper; colors, strip and paths to watch |
 | `internal/config` | `Settings`: keys, defaults, rules, load and save; CLI flags and the TUI form go on top |
 | `internal/push` | `Pusher.Push`: colors, dedupe and sending, shared by daemon, `-once` and TUI preview |
 | `internal/daemon` | `Syncer`, fsnotify watch, retry, `PollFallback` |

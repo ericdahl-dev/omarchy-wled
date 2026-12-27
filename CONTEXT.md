@@ -6,11 +6,11 @@ Sync color from an [Omarchy](https://omarchy.org) desktop environment to a [WLED
 
 ## Domain Glossary
 
-**Color Source** — anything that can produce an RGB color and describe what file to watch for changes. Three concrete sources exist: `accent` (theme accent key), `fg` / `foreground` (same — maps to the **`foreground`** key in `colors.toml`, Omarchy’s UI/font color), `bg` (wallpaper average). In Go, `internal/source` implements this as the `Source` interface (`ThemeEntry` for TOML keys, `WallpaperAverage` for the background image).
+**Color Source** — anything that can give LED colors, one for all or one per LED, and list the paths to watch for changes. Three concrete sources exist: `accent` (theme accent key), `fg` / `foreground` (same — maps to the **`foreground`** key in `colors.toml`, Omarchy’s UI/font color), `bg` (wallpaper average). In Go, `internal/source` implements this as the `Source` interface (`ThemeEntry` for TOML keys, `Wallpaper` for the background image, the only one with a gradient).
 
 **Accent** — the highlight color defined in the Omarchy theme's `colors.toml`. Typically vivid but may be muted depending on the theme; boosted to 1.2× saturation by default.
 
-**Theme** — an Omarchy color scheme. Lives under `~/.config/omarchy/current/theme/`. Accent/fg sources watch `~/.config/omarchy/current/` for writes to **`theme.name`** (theme switch) and **`theme/colors.toml`** (color edits), so updates are not missed when only one file changes.
+**Theme** — an Omarchy color scheme. Lives under `~/.config/omarchy/current/theme/`. Accent/fg sources watch `~/.config/omarchy/current/` for writes to **`theme.name`** (theme switch) and **`theme/colors.toml`** (color edits), so updates are not missed when only one file changes. The `theme/` folder is watched as well, because a theme switch may replace it.
 
 **Wallpaper / Background** — the current desktop background image, symlinked at `~/.config/omarchy/current/background`. Average color is computed by iterating all pixels in linear light (γ=2.2 decode → average → re-encode).
 
@@ -24,7 +24,7 @@ Sync color from an [Omarchy](https://omarchy.org) desktop environment to a [WLED
 
 **Poll fallback** — when `fsnotify` cannot initialize a watcher (unusual on Linux), the daemon runs a 1-second loop: if `Sentinel()` differs from the previous value, it debounces and pushes (same path as a filesystem trigger).
 
-**Seam** — the `source.Source` interface: `Read()`, `WatchDir()`, `IsTrigger()`, `Sentinel()`. Adding a new source means implementing this interface only.
+**Seam** — the `source.Source` interface: `Read()`, `ReadStrip()`, `WatchPaths()`, `Sentinel()`. Adding a new source means implementing this interface only.
 
 ## File Layout
 

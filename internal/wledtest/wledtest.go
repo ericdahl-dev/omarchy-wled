@@ -88,3 +88,16 @@ func (s *Server) WantStatuses(t *testing.T, want ...int) {
 	case <-time.After(300 * time.Millisecond):
 	}
 }
+
+// SolidHex returns the color of a solid push as rrggbb, or "" for anything else.
+func SolidHex(p Post) string {
+	cols, _ := p.Segment["col"].([]any)
+	if len(cols) == 0 {
+		return ""
+	}
+	rgb, _ := cols[0].([]any)
+	if len(rgb) < 3 {
+		return ""
+	}
+	return fmt.Sprintf("%02x%02x%02x", int(rgb[0].(float64)), int(rgb[1].(float64)), int(rgb[2].(float64)))
+}

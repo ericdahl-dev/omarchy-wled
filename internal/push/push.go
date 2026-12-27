@@ -2,12 +2,10 @@
 package push
 
 import (
-	"fmt"
 	"slices"
 
 	"github.com/ericdahl-dev/omarchy-wled/internal/color"
 	"github.com/ericdahl-dev/omarchy-wled/internal/source"
-	"github.com/ericdahl-dev/omarchy-wled/internal/wallpaper"
 	"github.com/ericdahl-dev/omarchy-wled/internal/wled"
 )
 
@@ -17,10 +15,8 @@ type Settings struct {
 	Brightness int    // 0–255
 	Saturation float64
 
-	Gradient       bool // one color per LED across the wallpaper; needs the wallpaper source
-	GradientLEDs   int  // 0 = ask WLED
-	GradientSample wallpaper.GradientSampleKind
-	GradientRow    int // 0–100, for wallpaper.GradientSampleRow
+	Gradient     bool // one color per LED; needs a source with a strip
+	GradientLEDs int  // 0 = ask WLED
 }
 
 // Result describes the colors of one push.
@@ -76,21 +72,16 @@ func (p *Pusher) Push(src source.Source, set Settings) (Result, error) {
 func (p *Pusher) colors(src source.Source, set Settings) ([][3]uint8, error) {
 	var colors [][3]uint8
 	if set.Gradient {
-		if _, ok := src.(*source.WallpaperAverage); !ok {
-			return nil, fmt.Errorf("gradient requires wallpaper source")
-		}
 		n := set.GradientLEDs
+		var err error
 		if n <= 0 {
-			var err error
 			if n, err = p.device.LEDCount(); err != nil {
 				return nil, err
 			}
 		}
-		strip, err := wallpaper.ColumnStripForLEDCount(wallpaper.CurrentSymlink(), n, set.GradientSample, set.GradientRow)
-		if err != nil {
+		if colors, err = src.ReadStrip(n); err != nil {
 			return nil, err
 		}
-		colors = strip
 	} else {
 		rgb, err := src.Read()
 		if err != nil {

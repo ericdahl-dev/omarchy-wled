@@ -1,11 +1,13 @@
 package push_test
 
 import (
+	"errors"
 	"image"
 	"image/color"
 	"image/png"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/ericdahl-dev/omarchy-wled/internal/push"
@@ -17,9 +19,22 @@ import (
 type fixedColor [3]uint8
 
 func (c fixedColor) Read() ([3]uint8, error)   { return c, nil }
-func (c fixedColor) WatchDir() string          { return "" }
-func (c fixedColor) IsTrigger(string) bool     { return false }
+func (c fixedColor) WatchPaths() []string      { return nil }
 func (c fixedColor) Sentinel() (string, error) { return "", nil }
+func (c fixedColor) ReadStrip(int) ([][3]uint8, error) {
+	return nil, errors.New("one color only")
+}
+
+// ramp is a gradient source: LED i has red = i.
+type ramp struct{ fixedColor }
+
+func (ramp) ReadStrip(leds int) ([][3]uint8, error) {
+	strip := make([][3]uint8, leds)
+	for i := range strip {
+		strip[i][0] = uint8(i)
+	}
+	return strip, nil
+}
 
 // redBlueWallpaper makes the current wallpaper red on the left and blue on the right.
 func redBlueWallpaper(t *testing.T) string {
@@ -98,18 +113,30 @@ func TestPush_Gradient(t *testing.T) {
 	set := push.Settings{Address: srv.Address, Brightness: 255, Saturation: 1, Gradient: true, GradientLEDs: 4}
 	var p push.Pusher
 
-	res := mustPush(t, &p, &source.WallpaperAverage{}, set, true)
+	res := mustPush(t, &p, &source.Wallpaper{}, set, true)
 	if !res.Gradient || len(res.Colors) != 4 || res.Colors[0] != [3]uint8{255, 0, 0} || res.Colors[3] != [3]uint8{0, 0, 255} {
 		t.Errorf("got %+v", res)
 	}
-	mustPush(t, &p, &source.WallpaperAverage{}, set, false)
+	mustPush(t, &p, &source.Wallpaper{}, set, false)
 
 	set.GradientLEDs = 0
-	if res := mustPush(t, &p, &source.WallpaperAverage{}, set, true); len(res.Colors) != 6 {
+	if res := mustPush(t, &p, &source.Wallpaper{}, set, true); len(res.Colors) != 6 {
 		t.Errorf("should use the device's LED count, got %d colors", len(res.Colors))
 	}
 	set.Gradient = false
-	mustPush(t, &p, &source.WallpaperAverage{}, set, true)
+	mustPush(t, &p, &source.Wallpaper{}, set, true)
+}
+
+func TestPush_GradientFromAnySource(t *testing.T) {
+	srv := wledtest.Start(t, 3)
+	set := push.Settings{Address: srv.Address, Brightness: 255, Saturation: 1, Gradient: true}
+	res := mustPush(t, &push.Pusher{}, ramp{}, set, true)
+	if want := [][3]uint8{{0}, {1}, {2}}; !slices.Equal(res.Colors, want) {
+		t.Errorf("got %v, want %v", res.Colors, want)
+	}
+	if posts := srv.Received(); len(posts) != 1 || posts[0].Segment["i"] == nil {
+		t.Errorf("want one strip, got %+v", posts)
+	}
 }
 
 func TestPush_GradientErrors(t *testing.T) {
@@ -122,7 +149,7 @@ func TestPush_GradientErrors(t *testing.T) {
 	if err := os.WriteFile(path, []byte("not an image"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := (&push.Pusher{}).Push(&source.WallpaperAverage{}, set); err == nil {
+	if _, err := (&push.Pusher{}).Push(&source.Wallpaper{}, set); err == nil {
 		t.Error("expected an error for an unreadable wallpaper")
 	}
 	if n := len(srv.Received()); n != 0 {
@@ -136,7 +163,7 @@ func TestPush_FailedSendIsSentAgain(t *testing.T) {
 	solid := push.Settings{Address: srv.Address, Brightness: 255, Saturation: 1}
 	strip := solid
 	strip.Gradient, strip.GradientLEDs = true, 2
-	wall := &source.WallpaperAverage{}
+	wall := &source.Wallpaper{}
 	old := fixedColor{9, 9, 9}
 	var p push.Pusher
 

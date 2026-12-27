@@ -19,7 +19,7 @@ Split by responsibility under `internal/` (not importable by other modules):
 | `internal/config` | The user's settings: keys, defaults, rules, flat config.toml load and save (widened 2026-12-27; it was only the key=value load). |
 | `internal/wallpaper` | Decode symlink target image; γ pipeline; column strip → LED samples. |
 | `internal/wled` | JSON POST to WLED (`Device`: solid, strip, LED count). |
-| `internal/source` | `Source` interface plus `ThemeEntry` / `WallpaperAverage` implementations. |
+| `internal/source` | `Source` interface plus `ThemeEntry` / `Wallpaper` implementations. |
 | `internal/push` | Source + settings → colors on one device, dedupe (added 2026-12-27, see ADR-0007). |
 | `internal/daemon` | Push and log, retry, fsnotify watch loop, sentinel polling fallback. |
 

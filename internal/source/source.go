@@ -1,7 +1,8 @@
-// Package source maps Omarchy files (theme colors vs wallpaper) onto a single RGB producer + watch targets.
+// Package source maps Omarchy files (theme colors vs wallpaper) onto LED colors + the paths to watch.
 package source
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -11,12 +12,15 @@ import (
 	"github.com/ericdahl-dev/omarchy-wled/internal/wallpaper"
 )
 
-// Source provides an RGB value plus filesystem locations used for fsnotify and polling.
+// Source gives LED colors and says which files they come from.
 type Source interface {
+	// Read returns the one color that stands for the source.
 	Read() ([3]uint8, error)
-	WatchDir() string
-	// IsTrigger reports whether a filesystem event path should trigger a refresh (same paths fsnotify watches).
-	IsTrigger(path string) bool
+	// ReadStrip returns one color per LED, or an error if the source has no gradient.
+	ReadStrip(leds int) ([][3]uint8, error)
+	// WatchPaths lists every path whose change can change the colors. A folder that gets
+	// replaced as a whole is listed too, before the files in it.
+	WatchPaths() []string
 	// Sentinel returns a string that changes when the underlying theme/wallpaper state changes.
 	// The daemon’s poll fallback compares it once per second when fsnotify is unavailable.
 	Sentinel() (string, error)
@@ -32,20 +36,14 @@ func (s *ThemeEntry) Read() ([3]uint8, error) {
 	return color.NamedHexFromColorsToml(s.TomlKey, paths.ColorsToml)
 }
 
-// WatchDir is the directory containing theme.name (switching themes retriggers).
-func (s *ThemeEntry) WatchDir() string {
-	return filepath.Dir(paths.ThemeNameFile)
+// ReadStrip fails: a theme entry is a single color.
+func (s *ThemeEntry) ReadStrip(int) ([][3]uint8, error) {
+	return nil, errors.New("gradient requires wallpaper source")
 }
 
-// IsTrigger is true for writes to theme.name or colors.toml.
-func (s *ThemeEntry) IsTrigger(eventPath string) bool {
-	absEvent, _ := filepath.Abs(eventPath)
-	absThemeName, _ := filepath.Abs(paths.ThemeNameFile)
-	if absEvent == absThemeName {
-		return true
-	}
-	absColorsToml, _ := filepath.Abs(paths.ColorsToml)
-	return absEvent == absColorsToml
+// WatchPaths covers a theme switch, which may replace the theme folder, and an edit of colors.toml.
+func (s *ThemeEntry) WatchPaths() []string {
+	return []string{paths.ThemeNameFile, filepath.Dir(paths.ColorsToml), paths.ColorsToml}
 }
 
 // Sentinel fingerprints theme.name and colors.toml mtimes so polling catches either changing.
@@ -61,28 +59,29 @@ func (s *ThemeEntry) Sentinel() (string, error) {
 	return fingerprint, nil
 }
 
-// WallpaperAverage averages the current wallpaper image behind Omarchy’s background symlink.
-type WallpaperAverage struct{}
+// Wallpaper reads the image behind Omarchy’s background symlink.
+type Wallpaper struct {
+	Sample wallpaper.GradientSampleKind // how ReadStrip reduces a column to one color
+	Row    int                          // 0–100, for wallpaper.GradientSampleRow
+}
 
-// Read samples the wallpaper image linked from Omarchy’s background symlink.
-func (s *WallpaperAverage) Read() ([3]uint8, error) {
+// Read averages the whole image.
+func (s *Wallpaper) Read() ([3]uint8, error) {
 	return wallpaper.AverageSRGBFromFile(wallpaper.CurrentSymlink())
 }
 
-// WatchDir is the directory containing the background symlink.
-func (s *WallpaperAverage) WatchDir() string {
-	return filepath.Dir(wallpaper.CurrentSymlink())
+// ReadStrip samples the image from left to right.
+func (s *Wallpaper) ReadStrip(leds int) ([][3]uint8, error) {
+	return wallpaper.ColumnStripForLEDCount(wallpaper.CurrentSymlink(), leds, s.Sample, s.Row)
 }
 
-// IsTrigger fires when the symlink path itself changes.
-func (s *WallpaperAverage) IsTrigger(eventPath string) bool {
-	absEvent, _ := filepath.Abs(eventPath)
-	absBackgroundSymlink, _ := filepath.Abs(wallpaper.CurrentSymlink())
-	return absEvent == absBackgroundSymlink
+// WatchPaths is the symlink itself; Omarchy points it at another image.
+func (s *Wallpaper) WatchPaths() []string {
+	return []string{wallpaper.CurrentSymlink()}
 }
 
 // Sentinel is the readlink target so a switch to another image retriggers even if mtimes are weird.
-func (s *WallpaperAverage) Sentinel() (string, error) {
+func (s *Wallpaper) Sentinel() (string, error) {
 	wallpaperTargetPath, err := os.Readlink(wallpaper.CurrentSymlink())
 	if err != nil {
 		return "", err
@@ -91,10 +90,11 @@ func (s *WallpaperAverage) Sentinel() (string, error) {
 }
 
 // FromFlag builds the concrete source for CLI/TUI names (accent, fg, foreground, bg).
-func FromFlag(sourceName string) Source {
+// sample and row say how the wallpaper gradient is taken; other sources ignore them.
+func FromFlag(sourceName string, sample wallpaper.GradientSampleKind, row int) Source {
 	switch sourceName {
 	case "bg":
-		return &WallpaperAverage{}
+		return &Wallpaper{Sample: sample, Row: row}
 	case "fg", "foreground":
 		return &ThemeEntry{TomlKey: "foreground"}
 	default:
