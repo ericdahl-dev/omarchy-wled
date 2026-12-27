@@ -16,7 +16,7 @@ Split by responsibility under `internal/` (not importable by other modules):
 |--------|----------------|
 | `internal/paths` | Resolve `$HOME`-based Omarchy and app config paths (`paths.Init()`). |
 | `internal/color` | Parse hex keys from `colors.toml`; HSV saturation scaling of sRGB. |
-| `internal/config` | Regex-driven flat TOML key=value load (no nested tables). |
+| `internal/config` | The user's settings: keys, defaults, rules, flat config.toml load and save (widened 2026-12-27; it was only the key=value load). |
 | `internal/wallpaper` | Decode symlink target image; γ pipeline; column strip → LED samples. |
 | `internal/wled` | JSON POST to WLED (`Device`: solid, strip, LED count). |
 | `internal/source` | `Source` interface plus `ThemeEntry` / `WallpaperAverage` implementations. |

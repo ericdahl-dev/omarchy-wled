@@ -18,7 +18,7 @@ Sync color from an [Omarchy](https://omarchy.org) desktop environment to a [WLED
 
 **Push** — reading a color source, turning it into LED colors and sending them to one WLED device, unless the device already shows them. A push reports its colors even when sending failed. A failed push is retried. In Go, `internal/push`.
 
-**Saturation boost** — scaling the HSV saturation channel before sending. Accent defaults to 1.2×; fg/bg default to 1.0×. Overridable via `-saturation`.
+**Saturation boost** — scaling the HSV saturation channel before sending. Accent defaults to 1.2×; fg/bg default to 1.0×. Overridable via `-saturation`. While it is not set it follows the source (`config.AutoSaturation`), also in the TUI.
 
 **Sentinel** — a string fingerprint that changes when the color source’s backing files change (e.g. `theme.name` / `colors.toml` mtimes, wallpaper symlink target). Exposed as `source.Source.Sentinel()` for the poll fallback and implemented per source type.
 
@@ -32,7 +32,7 @@ Sync color from an [Omarchy](https://omarchy.org) desktop environment to a [WLED
 main.go                 — CLI entry: paths.Init, flags, daemon loop orchestration
 internal/paths          — Omarchy + app paths under $HOME
 internal/color          — colors.toml hex parse; HSV saturation scaling
-internal/config         — flat config.toml load (regex)
+internal/config         — the user's settings: keys, defaults, rules, config.toml load and save
 internal/wallpaper      — image decode, γ pipeline, column→LED strip
 internal/wled           — Device: HTTP JSON to WLED (solid, spatial seg.i, LED count)
 internal/source         — Source interface; theme vs wallpaper implementations
@@ -40,7 +40,7 @@ internal/push           — source + settings → colors on the device; remember
 internal/daemon         — Syncer (push + log), fsnotify watch, retry, PollFallback
 internal/wledtest       — fake WLED device for tests
 tui.go                  — Bubble Tea TUI (`omarchy-wled tui`)
-tui_config.go           — TUI config, systemd helpers, live preview
+tui_config.go           — brightness percent helpers, systemd helpers
 main_test.go            — Go test suite
 tui_config_test.go      — TUI config / systemd unit tests
 omarchy-wled@.service   — systemd user service template

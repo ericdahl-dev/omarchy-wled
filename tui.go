@@ -1,7 +1,9 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"math"
 	"os"
 	"strings"
 	"time"
@@ -9,6 +11,7 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/ericdahl-dev/omarchy-wled/internal/config"
 	"github.com/ericdahl-dev/omarchy-wled/internal/paths"
 	"github.com/ericdahl-dev/omarchy-wled/internal/push"
 	"github.com/ericdahl-dev/omarchy-wled/internal/source"
@@ -24,12 +27,9 @@ func runTUI() error {
 	if !term.IsTerminal(int(tuiStdin.Fd())) {
 		return fmt.Errorf("omarchy-wled tui requires a terminal (stdin is not a TTY)")
 	}
-	cfg, err := loadTuiConfig(paths.ConfigPath)
-	if err != nil {
-		return err
-	}
-	p := tea.NewProgram(newTuiModel(cfg), tea.WithAltScreen(), tea.WithInput(tuiStdin))
-	_, err = p.Run()
+	m := newTuiModel(config.Load(paths.ConfigPath))
+	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithInput(tuiStdin))
+	_, err := p.Run()
 	return err
 }
 
@@ -69,7 +69,7 @@ const (
 var sourceLabels = []string{"Accent", "Foreground", "Wallpaper avg"}
 
 func sourceIdxFromName(name string) int {
-	switch normalizeSource(name) {
+	switch name {
 	case "fg":
 		return 1
 	case "bg":
@@ -101,10 +101,11 @@ type tuiModel struct {
 	mainTI    textinput.Model
 	focus     tuiFocus
 	sourceIx  int
-	brightPct int // 0–100 step 2
-	satPct    int // 0–200 step 2 → saturation = satPct/100
+	brightPct int  // 0–100 step 2
+	satPct    int  // 0–200 step 2 → saturation = satPct/100
+	satAuto   bool // saturation follows the default of the source until the slider moves
 
-	cfg                 tuiConfig
+	cfg                 config.Settings
 	serviceOn           bool
 	gradientOn          bool // wallpaper-only; persisted as cfg.Gradient when source is bg
 	gradientSampleIsRow bool // false = average (full-height column), true = single scanline
@@ -126,55 +127,58 @@ type tuiModel struct {
 	errSetup string
 }
 
-func newTuiModel(initial *tuiConfig) *tuiModel {
-	if initial == nil {
-		ti := textinput.New()
-		ti.Placeholder = "e.g. 192.168.1.50"
-		ti.CharLimit = 255
-		ti.Focus()
-		return &tuiModel{
-			screen:  tuiScreenSetup,
-			setupTI: ti,
-			width:   80,
-		}
+// newTuiModel starts from the saved settings; loadErr is shown, not fatal, so the user can fix it here.
+func newTuiModel(saved config.Settings, loadErr error) *tuiModel {
+	m := &tuiModel{width: 80}
+	if loadErr != nil {
+		m.errSetup = loadErr.Error()
+		m.setToast(loadErr.Error(), true)
 	}
-
-	mt := textinput.New()
-	mt.SetValue(initial.IP)
-	mt.CharLimit = 255
-	mt.Focus()
-
-	grad := initial.Gradient && sourceIdxFromName(initial.Source) == sourceIndexWallpaper
-	gs := normalizeGradientSample(initial.GradientSample)
-	gr := initial.GradientRow
-	if gr < 0 {
-		gr = 0
+	if saved.IP == "" {
+		m.cfg = saved
+		m.screen = tuiScreenSetup
+		m.setupTI = textinput.New()
+		m.setupTI.Placeholder = "e.g. 192.168.1.50"
+		m.setupTI.CharLimit = 255
+		m.setupTI.Focus()
+		return m
 	}
-	if gr > 100 {
-		gr = 100
-	}
-	m := &tuiModel{
-		screen:              tuiScreenMain,
-		mainTI:              mt,
-		focus:               focusIP,
-		sourceIx:            sourceIdxFromName(initial.Source),
-		brightPct:           brightness255ToPct(initial.Brightness),
-		satPct:              int(initial.Saturation * 100),
-		cfg:                 *initial,
-		gradientOn:          grad,
-		gradientSampleIsRow: gs == "row",
-		gradientRowPct:      gr,
-		width:               80,
-	}
-	if m.satPct > 200 {
-		m.satPct = 200
-	}
-	if m.satPct < 0 {
-		m.satPct = 0
-	}
-	m.brightPct = clampEven(m.brightPct, 0, 100)
-	m.satPct = clampEven(m.satPct, 0, 200)
+	m.showMain(saved)
 	return m
+}
+
+// showMain fills the form from cfg and shows it.
+func (m *tuiModel) showMain(cfg config.Settings) {
+	m.cfg = cfg
+	m.screen = tuiScreenMain
+	m.focus = focusIP
+	m.mainTI = textinput.New()
+	m.mainTI.SetValue(cfg.IP)
+	m.mainTI.CharLimit = 255
+	m.mainTI.Focus()
+	m.sourceIx = sourceIdxFromName(cfg.Source)
+	m.brightPct = clampEven(brightness255ToPct(cfg.Brightness), 0, 100)
+	m.satAuto = cfg.Saturation == config.AutoSaturation
+	m.satPct = saturationToPct(cfg.EffectiveSaturation())
+	m.gradientOn = cfg.UseGradient()
+	m.gradientSampleIsRow = cfg.GradientSample == "row"
+	m.gradientRowPct = cfg.GradientRow
+}
+
+func saturationToPct(saturation float64) int {
+	return clampEven(int(math.Round(min(saturation, 2)*100)), 0, 200)
+}
+
+// setSource selects a source and applies what depends on it.
+func (m *tuiModel) setSource(ix int) {
+	m.sourceIx = ix
+	if ix != sourceIndexWallpaper {
+		m.gradientOn = false
+	}
+	if m.satAuto {
+		m.satPct = saturationToPct(m.currentConfigFromForm().EffectiveSaturation())
+	}
+	m.ensureValidFocus()
 }
 
 func clampEven(v, lo, hi int) int {
@@ -255,27 +259,13 @@ func (m *tuiModel) updateSetupKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.errSetup = ""
-		m.cfg = tuiConfig{
-			IP: ip, Source: tuiDefaultSource, Brightness: tuiDefaultBrightness, Saturation: tuiDefaultSaturation,
-			Gradient: false, GradientLEDs: 0, GradientSample: "average", GradientRow: 50,
-		}
-		if err := saveTuiConfig(paths.ConfigPath, &m.cfg); err != nil {
+		cfg := m.cfg
+		cfg.IP = ip
+		if err := cfg.Save(paths.ConfigPath); err != nil {
 			m.errSetup = err.Error()
 			return m, nil
 		}
-		mt := textinput.New()
-		mt.SetValue(ip)
-		mt.CharLimit = 255
-		mt.Focus()
-		m.mainTI = mt
-		m.screen = tuiScreenMain
-		m.focus = focusIP
-		m.sourceIx = 0
-		m.gradientOn = false
-		m.gradientSampleIsRow = false
-		m.gradientRowPct = 50
-		m.brightPct = 100
-		m.satPct = int(tuiDefaultSaturation * 100)
+		m.showMain(cfg)
 		return m, tea.Batch(
 			textinput.Blink,
 			func() tea.Msg {
@@ -320,30 +310,10 @@ func (m *tuiModel) updateMainKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case focusSource:
 		switch k {
 		case "left", "h":
-			m.sourceIx--
-			if m.sourceIx < 0 {
-				m.sourceIx = sourceMaxIdx
-			}
-			if m.sourceIx != sourceIndexWallpaper {
-				m.gradientOn = false
-				if m.focus == focusGradient || m.focus == focusGradientSample || m.focus == focusGradientRow {
-					m.focus = focusSource
-				}
-			}
-			m.ensureValidFocus()
+			m.setSource((m.sourceIx + sourceMaxIdx) % (sourceMaxIdx + 1))
 			return m, m.schedulePreview()
 		case "right", "l":
-			m.sourceIx++
-			if m.sourceIx > sourceMaxIdx {
-				m.sourceIx = 0
-			}
-			if m.sourceIx != sourceIndexWallpaper {
-				m.gradientOn = false
-				if m.focus == focusGradient || m.focus == focusGradientSample || m.focus == focusGradientRow {
-					m.focus = focusSource
-				}
-			}
-			m.ensureValidFocus()
+			m.setSource((m.sourceIx + 1) % (sourceMaxIdx + 1))
 			return m, m.schedulePreview()
 		}
 	case focusGradient:
@@ -389,9 +359,11 @@ func (m *tuiModel) updateMainKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		switch k {
 		case "left", "down", "h":
 			m.satPct = clampEven(m.satPct-2, 0, 200)
+			m.satAuto = false
 			return m, m.schedulePreview()
 		case "right", "up", "l":
 			m.satPct = clampEven(m.satPct+2, 0, 200)
+			m.satAuto = false
 			return m, m.schedulePreview()
 		}
 	case focusService:
@@ -465,23 +437,23 @@ func (m *tuiModel) ensureValidFocus() {
 	}
 }
 
-func (m *tuiModel) currentConfigFromForm() tuiConfig {
-	ip := strings.TrimSpace(m.mainTI.Value())
-	grad := m.gradientOn && m.sourceIx == sourceIndexWallpaper
-	gs := "average"
+// currentConfigFromForm returns the saved settings with the form's values on top.
+func (m *tuiModel) currentConfigFromForm() config.Settings {
+	cfg := m.cfg
+	cfg.IP = strings.TrimSpace(m.mainTI.Value())
+	cfg.Source = sourceIdxToName(m.sourceIx)
+	cfg.Brightness = brightnessPctTo255(m.brightPct)
+	cfg.Saturation = float64(m.satPct) / 100
+	if m.satAuto {
+		cfg.Saturation = config.AutoSaturation
+	}
+	cfg.Gradient = m.gradientOn
+	cfg.GradientSample = "average"
 	if m.gradientSampleIsRow {
-		gs = "row"
+		cfg.GradientSample = "row"
 	}
-	return tuiConfig{
-		IP:             ip,
-		Source:         sourceIdxToName(m.sourceIx),
-		Brightness:     brightnessPctTo255(m.brightPct),
-		Saturation:     float64(m.satPct) / 100.0,
-		Gradient:       grad,
-		GradientLEDs:   m.cfg.GradientLEDs,
-		GradientSample: gs,
-		GradientRow:    m.gradientRowPct,
-	}
+	cfg.GradientRow = m.gradientRowPct
+	return cfg
 }
 
 func (m *tuiModel) schedulePreview() tea.Cmd {
@@ -494,11 +466,11 @@ func (m *tuiModel) schedulePreview() tea.Cmd {
 
 func (m *tuiModel) runPreview() (tea.Model, tea.Cmd) {
 	cfg := m.currentConfigFromForm()
-	if err := cfg.Validate(); err != nil {
+	if err := checkForm(&cfg); err != nil {
 		m.previewErr = err.Error()
 		return m, nil
 	}
-	res, err := m.pusher.Push(source.FromFlag(normalizeSource(cfg.Source)), cfg.pushSettings())
+	res, err := m.pusher.Push(source.FromFlag(cfg.Source), pushSettings(cfg))
 	m.previewErr = ""
 	if err != nil {
 		m.previewErr = err.Error()
@@ -516,14 +488,21 @@ func (m *tuiModel) setToast(msg string, isErr bool) {
 	m.toastErr = isErr
 }
 
+func checkForm(cfg *config.Settings) error {
+	if cfg.IP == "" {
+		return errors.New("ip must not be empty")
+	}
+	return cfg.Normalize()
+}
+
 func (m *tuiModel) doSave() (tea.Model, tea.Cmd) {
 	cfg := m.currentConfigFromForm()
-	if err := cfg.Validate(); err != nil {
+	if err := checkForm(&cfg); err != nil {
 		m.setToast(err.Error(), true)
 		return m, nil
 	}
 	was := newServiceController(cfg.IP).IsActive()
-	if err := saveTuiConfig(paths.ConfigPath, &cfg); err != nil {
+	if err := cfg.Save(paths.ConfigPath); err != nil {
 		m.setToast(err.Error(), true)
 		return m, nil
 	}
@@ -543,15 +522,11 @@ func (m *tuiModel) doSave() (tea.Model, tea.Cmd) {
 
 func (m *tuiModel) toggleService() (tea.Model, tea.Cmd) {
 	cfg := m.currentConfigFromForm()
-	if err := cfg.Validate(); err != nil {
+	if err := checkForm(&cfg); err != nil {
 		m.setToast(err.Error(), true)
 		return m, nil
 	}
-	if strings.TrimSpace(cfg.IP) == "" {
-		m.setToast("IP is required to control service.", true)
-		return m, nil
-	}
-	if err := saveTuiConfig(paths.ConfigPath, &cfg); err != nil {
+	if err := cfg.Save(paths.ConfigPath); err != nil {
 		m.setToast(err.Error(), true)
 		return m, nil
 	}
