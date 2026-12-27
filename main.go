@@ -13,6 +13,7 @@ import (
 	"github.com/ericdahl-dev/omarchy-wled/internal/config"
 	"github.com/ericdahl-dev/omarchy-wled/internal/daemon"
 	"github.com/ericdahl-dev/omarchy-wled/internal/paths"
+	"github.com/ericdahl-dev/omarchy-wled/internal/push"
 	"github.com/ericdahl-dev/omarchy-wled/internal/source"
 	"github.com/ericdahl-dev/omarchy-wled/internal/wallpaper"
 )
@@ -185,22 +186,25 @@ func main() {
 		}
 	}
 
-	src := source.FromFlag(opts.sourceName)
-	pushOpts := daemon.PushOptions{
-		WallpaperGradientStrip: opts.bgGradient,
-		GradientLEDCountOrZero: opts.gradientLEDs,
-		GradientSample:         wallpaper.GradientSampleKindFromString(opts.gradientSample),
-		GradientRowPercent:     opts.gradientRow,
-	}
+	syncer := daemon.NewSyncer(source.FromFlag(opts.sourceName), push.Settings{
+		Address:        opts.wledIP,
+		Brightness:     opts.brightness,
+		Saturation:     effectiveSaturation,
+		Gradient:       opts.bgGradient,
+		GradientLEDs:   opts.gradientLEDs,
+		GradientSample: wallpaper.GradientSampleKindFromString(opts.gradientSample),
+		GradientRow:    opts.gradientRow,
+	})
 
 	if opts.once {
-		tracker := &daemon.DedupeTracker{}
-		daemon.PushCurrentColorIfChanged(src, tracker, opts.wledIP, opts.brightness, effectiveSaturation, pushOpts)
+		if err := syncer.Push(); err != nil {
+			os.Exit(1)
+		}
 		return
 	}
 
-	if err := daemon.RunFsnotifyLoop(opts.wledIP, opts.brightness, effectiveSaturation, src, pushOpts); err != nil {
+	if err := daemon.RunFsnotifyLoop(syncer); err != nil {
 		fmt.Fprintf(os.Stderr, "Watch failed: %v — falling back to polling\n", err)
-		daemon.RunSentinelPollLoop(opts.wledIP, opts.brightness, effectiveSaturation, src, pushOpts)
+		daemon.RunSentinelPollLoop(syncer)
 	}
 }

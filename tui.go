@@ -9,12 +9,9 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
-	"github.com/ericdahl-dev/omarchy-wled/internal/color"
-	"github.com/ericdahl-dev/omarchy-wled/internal/daemon"
 	"github.com/ericdahl-dev/omarchy-wled/internal/paths"
+	"github.com/ericdahl-dev/omarchy-wled/internal/push"
 	"github.com/ericdahl-dev/omarchy-wled/internal/source"
-	"github.com/ericdahl-dev/omarchy-wled/internal/wallpaper"
-	"github.com/ericdahl-dev/omarchy-wled/internal/wled"
 	"golang.org/x/term"
 )
 
@@ -113,7 +110,7 @@ type tuiModel struct {
 	gradientSampleIsRow bool // false = average (full-height column), true = single scanline
 	gradientRowPct      int  // 0–100 when gradientSampleIsRow
 
-	previewTracker    *daemon.DedupeTracker
+	pusher            push.Pusher
 	previewRGB        [3]uint8
 	previewRGBEnd     [3]uint8
 	previewIsGradient bool
@@ -167,7 +164,6 @@ func newTuiModel(initial *tuiConfig) *tuiModel {
 		gradientOn:          grad,
 		gradientSampleIsRow: gs == "row",
 		gradientRowPct:      gr,
-		previewTracker:      &daemon.DedupeTracker{},
 		width:               80,
 	}
 	if m.satPct > 200 {
@@ -280,7 +276,6 @@ func (m *tuiModel) updateSetupKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.gradientRowPct = 50
 		m.brightPct = 100
 		m.satPct = int(tuiDefaultSaturation * 100)
-		m.previewTracker = &daemon.DedupeTracker{}
 		return m, tea.Batch(
 			textinput.Blink,
 			func() tea.Msg {
@@ -335,7 +330,6 @@ func (m *tuiModel) updateMainKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 					m.focus = focusSource
 				}
 			}
-			m.resetPreviewTracker()
 			m.ensureValidFocus()
 			return m, m.schedulePreview()
 		case "right", "l":
@@ -349,7 +343,6 @@ func (m *tuiModel) updateMainKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 					m.focus = focusSource
 				}
 			}
-			m.resetPreviewTracker()
 			m.ensureValidFocus()
 			return m, m.schedulePreview()
 		}
@@ -359,7 +352,6 @@ func (m *tuiModel) updateMainKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			if !m.gradientOn && (m.focus == focusGradientSample || m.focus == focusGradientRow) {
 				m.focus = focusGradient
 			}
-			m.resetPreviewTracker()
 			return m, m.schedulePreview()
 		}
 	case focusGradientSample:
@@ -369,7 +361,6 @@ func (m *tuiModel) updateMainKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			if !m.gradientSampleIsRow && m.focus == focusGradientRow {
 				m.focus = focusGradientSample
 			}
-			m.resetPreviewTracker()
 			return m, m.schedulePreview()
 		}
 	case focusGradientRow:
@@ -493,10 +484,6 @@ func (m *tuiModel) currentConfigFromForm() tuiConfig {
 	}
 }
 
-func (m *tuiModel) resetPreviewTracker() {
-	m.previewTracker = &daemon.DedupeTracker{}
-}
-
 func (m *tuiModel) schedulePreview() tea.Cmd {
 	m.previewScheduleID++
 	id := m.previewScheduleID
@@ -511,39 +498,17 @@ func (m *tuiModel) runPreview() (tea.Model, tea.Cmd) {
 		m.previewErr = err.Error()
 		return m, nil
 	}
-	if err := previewPushTUI(&cfg, m.previewTracker); err != nil {
-		m.previewErr = err.Error()
-		return m, nil
-	}
+	res, err := m.pusher.Push(source.FromFlag(normalizeSource(cfg.Source)), cfg.pushSettings())
 	m.previewErr = ""
-	m.updatePreviewSwatches(&cfg)
+	if err != nil {
+		m.previewErr = err.Error()
+	}
+	// The colors are known even when WLED could not be reached.
+	if n := len(res.Colors); n > 0 {
+		m.previewRGB, m.previewRGBEnd = res.Colors[0], res.Colors[n-1]
+		m.previewIsGradient = res.Gradient
+	}
 	return m, nil
-}
-
-func (m *tuiModel) updatePreviewSwatches(cfg *tuiConfig) {
-	if cfg.Gradient && normalizeSource(cfg.Source) == "bg" {
-		n, err := wled.ResolveGradientLEDCount(cfg.IP, cfg.GradientLEDs)
-		if err != nil {
-			return
-		}
-		kind := wallpaper.GradientSampleAverage
-		if normalizeGradientSample(cfg.GradientSample) == "row" {
-			kind = wallpaper.GradientSampleRow
-		}
-		strip, err := wallpaper.ColumnStripForLEDCount(wallpaper.CurrentSymlink(), n, kind, cfg.GradientRow)
-		if err != nil || len(strip) == 0 {
-			return
-		}
-		m.previewRGB = color.ScaleSaturation(strip[0], cfg.Saturation)
-		m.previewRGBEnd = color.ScaleSaturation(strip[len(strip)-1], cfg.Saturation)
-		m.previewIsGradient = true
-		return
-	}
-	m.previewIsGradient = false
-	src := source.FromFlag(normalizeSource(cfg.Source))
-	if rgb, err := src.Read(); err == nil {
-		m.previewRGB = color.ScaleSaturation(rgb, cfg.Saturation)
-	}
 }
 
 func (m *tuiModel) setToast(msg string, isErr bool) {
