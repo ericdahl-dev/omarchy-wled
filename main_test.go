@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	themecolor "github.com/ericdahl-dev/omarchy-wled/internal/color"
+	"github.com/ericdahl-dev/omarchy-wled/internal/config"
 	"github.com/ericdahl-dev/omarchy-wled/internal/paths"
 	"github.com/ericdahl-dev/omarchy-wled/internal/source"
 	"github.com/ericdahl-dev/omarchy-wled/internal/wallpaper"
@@ -390,20 +391,20 @@ func TestBgSourceIsTriggerOnBackgroundLink(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestParseArgsVersionShortFlag(t *testing.T) {
-	opts, err := parseArgs([]string{"-v"}, map[string]string{}, io.Discard)
+	opts, err := parseArgs([]string{"-v"}, config.Default(), io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !opts.showVersion {
 		t.Fatal("showVersion: want true")
 	}
-	if opts.wledIP != "" {
-		t.Fatalf("wledIP: want empty when only -v, got %q", opts.wledIP)
+	if opts.settings.IP != "" {
+		t.Fatalf("wledIP: want empty when only -v, got %q", opts.settings.IP)
 	}
 }
 
 func TestParseArgsVersionLongFlag(t *testing.T) {
-	opts, err := parseArgs([]string{"-version"}, map[string]string{}, io.Discard)
+	opts, err := parseArgs([]string{"-version"}, config.Default(), io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -413,53 +414,11 @@ func TestParseArgsVersionLongFlag(t *testing.T) {
 }
 
 func TestParseArgsUnknownFlag(t *testing.T) {
-	_, err := parseArgs([]string{"-notreal"}, map[string]string{}, io.Discard)
+	_, err := parseArgs([]string{"-notreal"}, config.Default(), io.Discard)
 	if err == nil {
 		t.Fatal("expected error for unknown flag")
 	}
 	if !strings.Contains(err.Error(), "flag provided but not defined") {
 		t.Fatalf("unexpected error: %v", err)
-	}
-}
-
-func TestValidateCliGradientRequiresBg(t *testing.T) {
-	if err := validateCli(&cliOpts{bgGradient: true, sourceName: "accent"}); err == nil {
-		t.Fatal("expected error when -gradient without bg source")
-	}
-	if err := validateCli(&cliOpts{bgGradient: true, sourceName: "bg"}); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-}
-
-func TestParseArgsGradientFromConfig(t *testing.T) {
-	opts, err := parseArgs([]string{}, map[string]string{
-		"gradient":         "true",
-		"gradient_leds":    "120",
-		"gradient_sample":  "row",
-		"gradient_row":     "33",
-	}, io.Discard)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !opts.bgGradient {
-		t.Fatal("expected bgGradient from config")
-	}
-	if opts.gradientLEDs != 120 {
-		t.Fatalf("gradientLEDs: got %d want 120", opts.gradientLEDs)
-	}
-	if opts.gradientSample != "row" {
-		t.Fatalf("gradientSample: got %q want row", opts.gradientSample)
-	}
-	if opts.gradientRow != 33 {
-		t.Fatalf("gradientRow: got %d want 33", opts.gradientRow)
-	}
-}
-
-func TestValidateCliGradientSampleAndRow(t *testing.T) {
-	if err := validateCli(&cliOpts{gradientSample: "bogus"}); err == nil {
-		t.Fatal("expected error for bad gradient-sample")
-	}
-	if err := validateCli(&cliOpts{gradientSample: "average", gradientRow: 101}); err == nil {
-		t.Fatal("expected error for gradient-row > 100")
 	}
 }

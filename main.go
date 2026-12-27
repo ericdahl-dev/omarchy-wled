@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strconv"
-	"strings"
 
 	"github.com/ericdahl-dev/omarchy-wled/internal/config"
 	"github.com/ericdahl-dev/omarchy-wled/internal/daemon"
@@ -23,81 +21,38 @@ var version = "dev"
 
 // cliOpts holds parsed flags and positional args after parseArgs.
 type cliOpts struct {
-	sourceName string
-	brightness int
-	// saturationOrUnset is the -saturation flag value; -1 means “pick default from source.”
-	saturationOrUnset float64
-	once              bool
-	showVersion       bool
-	wledIP            string
-	bgGradient        bool
-	gradientLEDs      int
-	gradientSample    string // average | row
-	gradientRow       int    // 0–100 when row mode
+	settings     config.Settings
+	gradientFlag bool // -gradient was given on the command line
+	once         bool
+	showVersion  bool
 }
 
-// parseArgs parses argv using the same defaults as loadConfig merge rules.
-func parseArgs(args []string, cfg map[string]string, output io.Writer) (*cliOpts, error) {
-	defaultSource := cfg["source"]
-	if defaultSource == "" {
-		defaultSource = "accent"
-	}
-	defaultBrightness := 255
-	if v, ok := cfg["brightness"]; ok {
-		if n, err := strconv.Atoi(v); err == nil {
-			defaultBrightness = n
-		}
-	}
-	defaultSaturation := -1.0
-	if v, ok := cfg["saturation"]; ok {
-		if f, err := strconv.ParseFloat(v, 64); err == nil {
-			defaultSaturation = f
-		}
-	}
-	defaultGradient := false
-	if v, ok := cfg["gradient"]; ok && config.ParseBool(v) {
-		defaultGradient = true
-	}
-	defaultGradientLEDs := 0
-	if v, ok := cfg["gradient_leds"]; ok {
-		if n, err := strconv.Atoi(v); err == nil {
-			defaultGradientLEDs = n
-		}
-	}
-	defaultGradientSample := cfg["gradient_sample"]
-	if defaultGradientSample == "" {
-		defaultGradientSample = "average"
-	}
-	defaultGradientRow := 50
-	if v, ok := cfg["gradient_row"]; ok {
-		if n, err := strconv.Atoi(v); err == nil {
-			defaultGradientRow = n
-		}
-	}
-
+// parseArgs applies argv on top of the saved settings.
+func parseArgs(args []string, saved config.Settings, output io.Writer) (*cliOpts, error) {
 	fs := flag.NewFlagSet("omarchy-wled", flag.ContinueOnError)
 	fs.SetOutput(output)
 
-	opts := &cliOpts{}
+	opts := &cliOpts{settings: saved}
+	set := &opts.settings
 	fs.BoolVar(&opts.showVersion, "v", false, "Print version and exit")
 	fs.BoolVar(&opts.showVersion, "version", false, "Print version and exit")
 
-	sourceName := fs.String("source", defaultSource,
+	fs.StringVar(&set.Source, "source", set.Source,
 		"Color source: accent (default), fg (foreground), or bg (wallpaper average)")
-	brightness := fs.Int("brightness", defaultBrightness,
+	fs.IntVar(&set.Brightness, "brightness", set.Brightness,
 		"LED brightness 0-255 (default 255)")
-	saturationFlag := fs.Float64("saturation", defaultSaturation,
+	fs.Float64Var(&set.Saturation, "saturation", set.Saturation,
 		"Saturation multiplier (0.0=greyscale, 1.0=unchanged, >1.0=boost;\n"+
-			"default 1.2 for accent, 1.0 for fg/bg)")
-	gradient := fs.Bool("gradient", defaultGradient,
+			"-1 = default: 1.2 for accent, 1.0 for fg/bg)")
+	fs.BoolVar(&set.Gradient, "gradient", set.Gradient,
 		"Wallpaper per-column strip (spatial fade via seg.i; requires -source bg; see -gradient-sample)")
-	gradientLEDs := fs.Int("gradient-leds", defaultGradientLEDs,
+	fs.IntVar(&set.GradientLEDs, "gradient-leds", set.GradientLEDs,
 		"LED count for spatial fade (0 = fetch from WLED /json/info)")
-	gradientSample := fs.String("gradient-sample", defaultGradientSample,
+	fs.StringVar(&set.GradientSample, "gradient-sample", set.GradientSample,
 		"Wallpaper gradient sampling: average (full-height column avg) or row (single scanline)")
-	gradientRow := fs.Int("gradient-row", defaultGradientRow,
+	fs.IntVar(&set.GradientRow, "gradient-row", set.GradientRow,
 		"With gradient-sample=row: vertical position 0–100 (0=top, 100=bottom)")
-	once := fs.Bool("once", false, "Send current color once and exit (no watching)")
+	fs.BoolVar(&opts.once, "once", false, "Send current color once and exit (no watching)")
 	fs.Usage = func() {
 		fmt.Fprintf(output, "Usage: omarchy-wled [options] [WLED_IP]\n")
 		fmt.Fprintf(output, "   or: omarchy-wled tui\n\nOptions:\n")
@@ -105,7 +60,6 @@ func parseArgs(args []string, cfg map[string]string, output io.Writer) (*cliOpts
 	}
 
 	// flag stops at the first positional, so parse again after the IP to accept flags on either side.
-	opts.wledIP = cfg["ip"]
 	for sawIP := false; ; sawIP = true {
 		if err := fs.Parse(args); err != nil {
 			return nil, err
@@ -118,35 +72,40 @@ func parseArgs(args []string, cfg map[string]string, output io.Writer) (*cliOpts
 			fmt.Fprintf(output, "error: %v\n", err)
 			return nil, err
 		}
-		opts.wledIP = fs.Arg(0)
+		set.IP = fs.Arg(0)
 		args = fs.Args()[1:]
 	}
 
-	opts.sourceName = *sourceName
-	opts.brightness = *brightness
-	opts.saturationOrUnset = *saturationFlag
-	opts.once = *once
-	opts.bgGradient = *gradient
-	opts.gradientLEDs = *gradientLEDs
-	opts.gradientSample = *gradientSample
-	opts.gradientRow = *gradientRow
-
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "gradient" {
+			opts.gradientFlag = true
+		}
+	})
 	return opts, nil
 }
 
-func validateCli(opts *cliOpts) error {
-	if opts.bgGradient && opts.sourceName != "bg" {
+// validate checks the final settings. A saved gradient is ignored for other sources, a requested one is an error.
+func (o *cliOpts) validate() error {
+	if err := o.settings.Normalize(); err != nil {
+		return err
+	}
+	if o.gradientFlag && o.settings.Gradient && !o.settings.UseGradient() {
 		return fmt.Errorf("-gradient requires -source bg")
 	}
-	switch strings.TrimSpace(strings.ToLower(opts.gradientSample)) {
-	case "", "average", "row":
-	default:
-		return fmt.Errorf("-gradient-sample must be average or row — got %q", opts.gradientSample)
-	}
-	if opts.gradientRow < 0 || opts.gradientRow > 100 {
-		return fmt.Errorf("-gradient-row must be 0–100 — got %d", opts.gradientRow)
-	}
 	return nil
+}
+
+// pushSettings converts the user's settings for a push.
+func pushSettings(s config.Settings) push.Settings {
+	return push.Settings{
+		Address:        s.IP,
+		Brightness:     s.Brightness,
+		Saturation:     s.EffectiveSaturation(),
+		Gradient:       s.UseGradient(),
+		GradientLEDs:   s.GradientLEDs,
+		GradientSample: wallpaper.GradientSampleKindFromString(s.GradientSample),
+		GradientRow:    s.GradientRow,
+	}
 }
 
 func main() {
@@ -160,8 +119,8 @@ func main() {
 		return
 	}
 
-	cfg := config.LoadFlatFile(paths.ConfigPath)
-	opts, err := parseArgs(os.Args[1:], cfg, os.Stderr)
+	saved, loadErr := config.Load(paths.ConfigPath)
+	opts, err := parseArgs(os.Args[1:], saved, os.Stderr)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			os.Exit(0)
@@ -174,36 +133,24 @@ func main() {
 		os.Exit(0)
 	}
 
-	if opts.wledIP == "" {
+	if loadErr != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", loadErr)
+		os.Exit(1)
+	}
+
+	if opts.settings.IP == "" {
 		fmt.Fprintln(os.Stderr,
 			"error: WLED IP is required (pass as argument or set ip in ~/.config/omarchy-wled/config.toml)")
 		fmt.Fprintln(os.Stderr, "Configure with: omarchy-wled tui")
 		os.Exit(1)
 	}
 
-	if err := validateCli(opts); err != nil {
+	if err := opts.validate(); err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
 	}
 
-	effectiveSaturation := opts.saturationOrUnset
-	if effectiveSaturation < 0 {
-		if opts.sourceName == "accent" {
-			effectiveSaturation = 1.2
-		} else {
-			effectiveSaturation = 1.0
-		}
-	}
-
-	syncer := daemon.NewSyncer(source.FromFlag(opts.sourceName), push.Settings{
-		Address:        opts.wledIP,
-		Brightness:     opts.brightness,
-		Saturation:     effectiveSaturation,
-		Gradient:       opts.bgGradient,
-		GradientLEDs:   opts.gradientLEDs,
-		GradientSample: wallpaper.GradientSampleKindFromString(opts.gradientSample),
-		GradientRow:    opts.gradientRow,
-	})
+	syncer := daemon.NewSyncer(source.FromFlag(opts.settings.Source), pushSettings(opts.settings))
 
 	if opts.once {
 		if err := syncer.Push(); err != nil {

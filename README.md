@@ -70,7 +70,7 @@ to pass flags every time (e.g. after setting up via `omarchy-wled tui`):
 ip = "192.168.1.50"
 source = "accent"
 brightness = 255
-saturation = 1.2
+saturation = 1.2   # leave out to use the default for the source
 # Optional (bg + gradient); omit gradient_leds or set 0 to query WLED for strip length
 # gradient = true
 # gradient_leds = 120
