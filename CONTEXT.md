@@ -39,7 +39,8 @@ internal/source         — Source interface; theme vs wallpaper implementations
 internal/push           — source + settings → colors on the device; remembers what it shows
 internal/daemon         — Syncer: Push (+ log) and Run, the one loop that debounces and retries; file watch or poll fallback behind it
 internal/wledtest       — fake WLED device for tests
-tui.go                  — Bubble Tea TUI (`omarchy-wled tui`)
+tui.go                  — Bubble Tea TUI (`omarchy-wled tui`): screen, and commands for everything that can wait
+tui_form.go             — the form: keys → settings, focus order, slider steps; no terminal needed
 tui_config.go           — brightness percent helpers, systemd helpers
 main_test.go            — Go test suite
 tui_config_test.go      — TUI config / systemd unit tests
