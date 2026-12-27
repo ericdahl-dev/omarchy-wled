@@ -1,7 +1,7 @@
 # ADR-0007: Go `Source.Sentinel`, poll fallback type, and split push pipeline
 
 **Date:** 2026-05-04  
-**Status:** Accepted; item 3 replaced on 2026-12-27, see the amendment  
+**Status:** Accepted; items 2 and 3 changed on 2026-12-27, see the amendments  
 **Supersedes context:** ADR-0003 for Python; Go differs intentionally.
 
 ## Decision
@@ -30,3 +30,11 @@ The split kept one path only in part. The TUI computed its swatch colors a secon
 - `Push` returns the colors even when sending failed, so the TUI can show them next to the error.
 - Every failure is an error. The daemon logs and retries it; `-once` exits 1.
 - There is no transport interface yet. All device calls go through `wled.Device`, so one can be added there when a second kind of device exists (#65).
+
+## Amendment (2026-12-27): one loop behind watching and polling
+
+Item 2 is changed. `main` calls `Syncer.Run(ctx)`. It watches files, and polls when that does not work.
+
+Debounce and retry existed once for each strategy, and `main` had to know that an error meant "start polling". Now `Run` has one loop with one debounce and one retry. The file watch and the poll fallback only say when something changed. The poll fallback is still its own type, `pollFallback`, but private to the package, and `RunSentinelPollLoop` and `PollTick` are gone.
+
+`Sentinel()` stays in `Source`. A missing file is part of the fingerprint, not an error, so polling also pushes without `theme.name`.

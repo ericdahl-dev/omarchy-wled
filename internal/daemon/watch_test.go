@@ -1,7 +1,6 @@
 package daemon_test
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -37,7 +36,7 @@ func watchTheme(t *testing.T, hex string) *wledtest.Server {
 	}
 	srv := wledtest.Start(t, 0)
 	s := newSyncer(&source.ThemeEntry{TomlKey: "accent"}, srv)
-	startWatching(t, s)
+	start(t, s)
 	if hex != "" {
 		wantColor(t, srv, hex)
 	}
@@ -108,12 +107,4 @@ func TestWatch_ThemeFolderIsASymlink(t *testing.T) {
 	wantColor(t, srv, "00ff00")
 	write(t, filepath.Join(other, "colors.toml"), accent("0000ff"))
 	wantColor(t, srv, "0000ff")
-}
-
-func TestWatch_MissingOmarchyFolderIsAnError(t *testing.T) {
-	srv := wledtest.Start(t, 0)
-	s := newSyncer(&steadySource{dir: filepath.Join(t.TempDir(), "missing")}, srv)
-	if err := daemon.RunFsnotifyLoop(context.Background(), s); err == nil {
-		t.Error("want an error, so that the caller can poll")
-	}
 }

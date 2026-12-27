@@ -1,30 +1,46 @@
 package daemon
 
-import "time"
+import (
+	"context"
+	"time"
 
-// PollFallback is the fsnotify alternative: it polls source.Sentinel() on a fixed interval.
-type PollFallback struct {
-	// TickInterval is the sleep between sentinel checks (default 1s if zero).
-	TickInterval time.Duration
+	"github.com/ericdahl-dev/omarchy-wled/internal/source"
+)
+
+// pollFallback follows a source by comparing its Sentinel() every PollInterval.
+type pollFallback struct {
+	src  source.Source
+	last string
 }
 
-// Run blocks forever, calling PollTick every TickInterval, or after RetryInterval when it failed.
-func (p *PollFallback) Run(s *Syncer) {
-	iv := p.TickInterval
-	if iv <= 0 {
-		iv = time.Second
-	}
-	var previousSentinel string
+func (p *pollFallback) arm() error {
+	p.last = p.sentinel()
+	return nil
+}
+
+func (p *pollFallback) wait(ctx context.Context, timeout <-chan time.Time) (bool, error) {
+	tick := time.NewTicker(PollInterval)
+	defer tick.Stop()
 	for {
-		wait := iv
-		if err := PollTick(s, &previousSentinel); err != nil {
-			wait = max(iv, RetryInterval)
+		select {
+		case <-ctx.Done():
+			return false, nil
+		case <-timeout:
+			return false, nil
+		case <-tick.C:
+			if p.sentinel() != p.last {
+				return true, nil
+			}
 		}
-		time.Sleep(wait)
 	}
 }
 
-// RunSentinelPollLoop is the default poll fallback (1s interval).
-func RunSentinelPollLoop(s *Syncer) {
-	(&PollFallback{}).Run(s)
+// sentinel treats an unreadable source as one more state, so that it is noticed when that ends.
+// The push reports what is wrong.
+func (p *pollFallback) sentinel() string {
+	now, err := p.src.Sentinel()
+	if err != nil {
+		return "error: " + err.Error()
+	}
+	return now
 }
